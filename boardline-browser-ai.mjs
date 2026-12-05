@@ -23,7 +23,7 @@ function readCache() {
   return Array.isArray(value) ? value : [];
 }
 
-export function geminiKey() { return 'AQ.Ab8RN6IHWwjpZVvrGEWkvyWlZuJf-8o8NBFanbkqZwRLxuAs8w'; }
+export function geminiKey() { return 'AQ.Ab8RN6LtbVx6R6XpkPEdhWR7tt321GB0C_TBOFSYZVvRUb9HuQ'; }
 
 export function setGeminiKey(key) {
   volatileKey = key.trim();
