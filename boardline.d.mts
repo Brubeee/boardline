@@ -1,8 +1,8 @@
-export type PaperCode = '041' | '241' | '086' | '184' | '087';
+export type PaperCode = string;
 export type Budget = 30 | 45 | 60 | 90 | 120;
 export type MilestoneType = 'practical' | 'admit-card' | 'pre-board' | 'result';
 export type ExamInput = { subject: string; date: string; time: string };
-export type Exam = Readonly<ExamInput & { id: string; presetCode?: PaperCode }>;
+export type Exam = Readonly<ExamInput & { id: string; presetCode?: PaperCode; readinessCheckedAt?: number }>;
 export type MilestoneInput = { title: string; type: MilestoneType; date: string; time?: string | null };
 export type Milestone = Readonly<Required<MilestoneInput> & { id: string }>;
 export type TopicInput = { title: string; targetDate: string; minutes?: number };
@@ -11,6 +11,9 @@ export type Topic = Readonly<Required<TopicInput> & {
   examId: string;
   completedAt: number | null;
   completionMinutes?: number | null;
+  revisionFlag?: boolean;
+  revisionSnoozedUntil?: number | null;
+  lastReviewedAt?: number | null;
   studyLog?: readonly Readonly<{ date: string; minutes: number }>[];
 }>;
 export type BoardlineState = Readonly<{
@@ -33,6 +36,10 @@ export type BoardlineStore = {
   logStudyMinutes(id: string, minutes: number): void;
   updateTopic(id: string, patch: Partial<TopicInput>): void;
   setTopicDone(id: string, done: boolean): void;
+  setPreparedTopics(examId: string, completedIds: readonly string[]): void;
+  setRevisionFlag(id: string): void;
+  snoozeRevision(id: string): void;
+  recordRevision(id: string): void;
   removeTopic(id: string): void;
   setDailyBudget(minutes: Budget): void;
   importCbsePapers(codes: readonly PaperCode[]): string[];
@@ -94,6 +101,7 @@ export type ScheduledStudyBlock = StudyBlock & {
 };
 
 export const CBSE_PRESET: readonly Readonly<ExamInput & { code: PaperCode }>[];
+export const CBSE_PAPERS: readonly Readonly<ExamInput & { code: PaperCode; grade: 10 | 12; paperCode: string; group: string }>[];
 export const CBSE_DATE_SHEET: string;
 export function createBoardlineStore(options?: {
   storage?: Pick<Storage, 'getItem' | 'setItem'>;

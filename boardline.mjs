@@ -1,3 +1,5 @@
+import { CBSE_DOCUMENTS, EXTRA_CBSE_PAPERS } from './boardline-cbse.mjs';
+
 const DAY = 86_400_000;
 const MINUTE = 60_000;
 const IST_OFFSET = 330 * MINUTE;
@@ -21,6 +23,14 @@ export const CBSE_PRESET = Object.freeze([
 export const CBSE_DATE_SHEET =
   'https://www.cbse.gov.in/cbsenew/documents/Datesheet_ClassX%20_XII_2027_Main_06112026.pdf#page=4';
 
+export const CBSE_PAPERS = Object.freeze([
+  ...CBSE_PRESET.map((paper) => Object.freeze({
+    ...paper, paperCode: paper.code, grade: 10,
+    group: paper.code === '184' ? 'Languages' : 'Core subjects',
+  })),
+  ...EXTRA_CBSE_PAPERS,
+]);
+
 const CBSE_RESOURCES = 'https://cbseacademic.nic.in/web_material/SQP/ClassX_2026_27/';
 const MAGNET_BRAINS = 'https://www.magnetbrains.com/course/';
 const MATH_VIDEOS = ['Class 10 Maths lessons', 'Khan Academy', 'https://www.khanacademy.org/math/ka-math-class-10'];
@@ -41,6 +51,11 @@ const RESOURCE_PAPERS = {
 };
 
 export function getStudyResources(exam) {
+  const extended = EXTRA_CBSE_PAPERS.find((paper) => paper.code === exam.presetCode);
+  if (extended) {
+    return [CBSE_DOCUMENTS[1], CBSE_DOCUMENTS[extended.grade === 12 ? 3 : 2], CBSE_DOCUMENTS[4], CBSE_DOCUMENTS[6]]
+      .map(({ title, url }) => ({ type: 'material', provider: 'CBSE / NCERT', title, url }));
+  }
   const paper = Object.hasOwn(RESOURCE_PAPERS, exam.presetCode) ? RESOURCE_PAPERS[exam.presetCode] : null;
   if (!paper) {
     const query = exam.subject + ' board exam chapter lessons';
@@ -235,8 +250,38 @@ export function createBoardlineStore({ storage = globalThis.localStorage, now = 
         edit('topics', id, {
           completedAt: done ? now() : null,
           completionMinutes: done ? Math.max(0, topic.minutes - loggedMinutes(topic)) : null,
+          ...(done ? {} : { revisionFlag: false, lastReviewedAt: null, revisionSnoozedUntil: null }),
         });
       }
+    },
+    setPreparedTopics(examId, completedIds) {
+      findRecord(state.exams, examId);
+      const selection = new Set(completedIds);
+      const timestamp = now();
+      commit({
+        ...state,
+        exams: state.exams.map((exam) => exam.id === examId ? { ...exam, readinessCheckedAt: timestamp } : exam),
+        topics: state.topics.map((topic) => {
+          if (topic.examId !== examId || selection.has(topic.id) === (topic.completedAt !== null)) return topic;
+          return selection.has(topic.id)
+            ? { ...topic, completedAt: timestamp, completionMinutes: 0 }
+            : { ...topic, completedAt: null, completionMinutes: null, revisionFlag: false, lastReviewedAt: null, revisionSnoozedUntil: null };
+        }),
+      });
+    },
+    setRevisionFlag(id) {
+      const topic = findRecord(state.topics, id);
+      if (topic.completedAt === null) throw new RangeError('Mark this chapter prepared before flagging it for revision.');
+      edit('topics', id, { revisionFlag: true, revisionSnoozedUntil: null });
+    },
+    snoozeRevision(id) {
+      findRecord(state.topics, id);
+      edit('topics', id, { revisionFlag: false, revisionSnoozedUntil: now() + 3 * DAY });
+    },
+    recordRevision(id) {
+      const topic = findRecord(state.topics, id);
+      if (topic.completedAt === null) throw new RangeError('Mark this chapter prepared first.');
+      edit('topics', id, { revisionFlag: false, revisionSnoozedUntil: null, lastReviewedAt: now() });
     },
     removeTopic: (id) => remove('topics', id),
     setDailyBudget(minutes) {
@@ -247,7 +292,7 @@ export function createBoardlineStore({ storage = globalThis.localStorage, now = 
       const selected = [...new Set(codes)];
       const currentCodes = new Set(state.exams.map((exam) => exam.presetCode));
       const papers = selected.map((code) => {
-        const paper = CBSE_PRESET.find((candidate) => candidate.code === code);
+        const paper = CBSE_PAPERS.find((candidate) => candidate.code === code);
         if (!paper) throw new RangeError('Unknown CBSE paper code.');
         return paper;
       });

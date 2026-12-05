@@ -4,6 +4,7 @@ const SHAPES = {
   today: [1, 0, 0],
   schedule: [0, 1, 0],
   prep: [0, 0, 1],
+  references: [0, 0, 1],
 };
 
 function outlineRadius(angle, width, height, power) {
@@ -95,7 +96,7 @@ export function createMotion(canvas) {
     const near = Math.hypot(pointer.x - centerX, pointer.y - centerY) < size * 1.55;
     touch += ((near ? 1 : 0) - touch) * .12;
     const touchedAngle = Math.atan2(pointer.y - centerY, pointer.x - centerX);
-    const ink = mode === 'schedule' ? '#1100ee' : '#ffffff';
+    const ink = '#ffffff';
     ctx.clearRect(0, 0, width, height);
     ctx.save();
     ctx.translate(centerX, centerY);

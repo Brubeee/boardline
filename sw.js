@@ -1,9 +1,10 @@
 const scope = new URL(self.registration.scope);
 const prefix = 'boardline-shell:' + scope.pathname + ':';
-const version = prefix + '2026-12-05.1';
+const version = prefix + '2026-12-05.2';
 const assets = [
-  './', './index.html', './boardline.css', './boardline-ui.mjs', './boardline-motion.mjs',
+  './', './index.html', './privacy.html', './boardline.css', './boardline-ui.mjs', './boardline-motion.mjs',
   './boardline.mjs', './boardline-syllabus.mjs', './boardline-browser-ai.mjs', './boardline-ai.mjs',
+  './boardline-cbse.mjs', './boardline-calendar.mjs', './boardline-day.mjs', './boardline-planner-view.mjs',
 ];
 const paths = new Set(assets.map((asset) => new URL(asset, scope).pathname));
 

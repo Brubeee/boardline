@@ -1,5 +1,8 @@
+import { EXTRA_SYLLABUS } from './boardline-cbse.mjs';
+
 const maths = 'Real numbers|Polynomials|Pair of linear equations|Quadratic equations|Arithmetic progressions|Triangles|Coordinate geometry|Trigonometric ratios and identities|Heights and distances|Tangents to circles|Areas related to circles|Surface areas and volumes|Statistics|Probability';
 const topics = {
+  ...EXTRA_SYLLABUS,
   '041': maths,
   '241': maths,
   '086': 'Chemical reactions and equations|Acids, bases and salts|Metals and non-metals|Carbon and its compounds|Life processes|Control and coordination|Reproduction|Heredity|Reflection and refraction|The human eye and light phenomena|Electricity|Magnetic effects of electric current|Ecosystems and waste management',

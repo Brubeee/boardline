@@ -1,13 +1,15 @@
 import {
-  buildCalendarFile, buildStudyCalendarFile, CBSE_DATE_SHEET, CBSE_PRESET, createBoardlineStore,
-  deriveDashboard, getStudyResources, scheduleStudyBlocks,
+  CBSE_DATE_SHEET, CBSE_PAPERS, createBoardlineStore, deriveDashboard, getStudyResources,
 } from './boardline.mjs';
+import { CBSE_DOCUMENTS } from './boardline-cbse.mjs';
+import { createCalendarClient } from './boardline-calendar.mjs';
+import { assembleTimetable, buildDefaultSessions, defaultStart, readDayPlan, revisionStatus, saveDayPlan, timeBlocks } from './boardline-day.mjs';
+import { getStudyChoices, plannerView, suggestedChoices } from './boardline-planner-view.mjs';
 import { geminiKey, readSyllabusInput, requestStudyDraft, saveSyllabusInput, setGeminiKey } from './boardline-browser-ai.mjs';
 import { createMotion, sweepScene } from './boardline-motion.mjs';
 import { syllabusDraft } from './boardline-syllabus.mjs';
 
 const $ = (id) => document.getElementById(id);
-const budgetOptions = [30, 45, 60, 90, 120];
 const types = { practical: 'Practical', 'admit-card': 'Admit card release', 'pre-board': 'Pre-board', result: 'Result day' };
 const store = createBoardlineStore();
 const morph = createMotion($('particles'));
@@ -20,14 +22,22 @@ const dateText = (date, time) => {
   return humanDate.format(dateTime) + (time ? ' · ' + humanTime.format(dateTime) + ' IST' : '');
 };
 const escape = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
-const currentView = () => ['today','schedule','prep'].find((name) => location.hash === '#' + name) ?? 'today';
+const currentView = () => ['today','schedule','prep','references'].find((name) => location.hash === '#' + name) ?? 'today';
 const countdown = ({ days, hours, minutes }) => `${days}d ${hours}h ${minutes}m`;
-const viewTitle = { today: 'Today', schedule: 'Schedule', prep: 'Preparation' };
+const pages = {
+  today: ['Make a plan<br>for today.', 'Choose what to study. Turn your chapters into a timetable you can actually follow.'],
+  schedule: ['Exam dates.', 'Track papers, practicals and other school dates together.'],
+  prep: ['Know what’s<br>left to study.', 'Check off prepared chapters and decide what needs another look.'],
+  references: ['Before the<br>exam hall.', 'Official CBSE dates, syllabuses, sample papers and notices.'],
+};
 let state;
 let dash;
 let noticeTimer;
 let activeForm;
 let dialogSource;
+let composer;
+const calendarClient = createCalendarClient({ clientId: document.querySelector('meta[name="google-calendar-client-id"]')?.content });
+if (calendarClient.isConfigured()) calendarClient.preload().catch(() => {});
 
 function button(text, action, id = '', variant = 'outline') {
   if (/^(edit|delete)-/.test(action)) {
@@ -48,29 +58,10 @@ function message(text) {
 }
 
 function renderHero(view) {
-  let content;
-  if (view === 'today' && !dash.nextExam) {
-    content = `<h1 id="hero-title">Get ready<br>for boards.</h1><p>Put your exam dates, chapters and next study session in one place.</p>
-      <div class="hero-actions">${button('Import CBSE Class 10', 'import', '', 'invert')}
-      ${button('Add exam', 'add-exam', '', 'quiet')}</div>`;
-  } else if (view === 'today') {
-    const exam = dash.nextExam;
-    content = `<p class="exam-eyebrow">Next exam</p><h1 id="hero-title" class="next-name">${escape(exam.subject)}</h1>
-      <div class="hero-clock" aria-label="Time until the next exam">${['days','hours','minutes'].map((unit) =>
-        `<span><b data-clock="${unit}">${exam.countdown[unit]}</b><small>${unit}</small></span>`).join('')}</div>
-      <p>${dateText(exam.date, exam.time)}</p>
-      <div class="hero-actions"><a class="invert" href="#workspace">See today’s plan ↓</a></div>`;
-  } else {
-    const subjectCount = dash.subjects.length;
-    const count = view === 'schedule' ? dash.exams.filter((exam) => exam.status === 'upcoming').length : subjectCount;
-    const unit = view === 'schedule' ? 'upcoming exam' : 'subject';
-    content = `<h1 id="hero-title">${viewTitle[view]}.</h1><p>${count ? `${count} ${unit}${count === 1 ? '' : 's'}` :
-      view === 'schedule' ? 'Keep exams and school dates together.' : 'Build a chapter-by-chapter plan.'}</p>
-      <div class="hero-actions"><a class="invert" href="#workspace">${view === 'schedule' ? 'View dates' : 'View subjects'} ↓</a></div>`;
-  }
-  $('hero-content').innerHTML = content;
-  $('hero-foot').innerHTML = `<span>${humanDate.format(stamp(dash.today))} · IST</span>
-    <a href="#workspace">${view === 'today' ? 'Study plan' : viewTitle[view]} ↓</a>`;
+  const [title, description] = pages[view];
+  $('hero-content').innerHTML = `<h1 id="hero-title">${title}</h1><p>${description}</p>`;
+  $('hero-foot').innerHTML = view === 'today' ? `<span>${humanDate.format(stamp(dash.today))} · IST</span>
+    <a href="#workspace">Study planner ↓</a>` : '';
 }
 
 function row(title, meta, actions = '', variant = '', key = '') {
@@ -87,24 +78,12 @@ function heading(title, text, actions = '') {
 }
 
 function todayView() {
-  const budget = `<div class="field"><label for="budget">Daily study budget</label><select id="budget">${budgetOptions.map((n) =>
-    `<option value="${n}" ${n === state.dailyBudgetMinutes ? 'selected' : ''}>${n} minutes</option>`).join('')}</select></div>`;
-  const blocks = dash.recommendations.map((block) => {
-    const meta = `${block.subject} · ${block.minutes} min · ${block.reason}${block.partial ? ' · partial session' : ''}`;
-    const actions = button('Study steps', 'session', block.topicId, 'quiet') +
-      button('Log time', 'log', block.topicId) + button('Mark done', 'complete', block.topicId, 'solid');
-    return row((block.resumed ? 'Continue ' : '') + block.title, meta, actions, '', block.topicId);
-  }).join('');
-  const blanks = !state.exams.length ? empty('Start with an exam', 'Add an exam or select your papers from the official CBSE schedule.',
-      button('Add exam', 'add-exam', '', 'solid') + button('Import CBSE Class 10', 'import')) :
-    !dash.nextExam ? empty('No upcoming exams', 'Add your next exam to start a study plan.', button('Add exam', 'add-exam', '', 'solid')) :
-    dash.pendingTopicCount ? empty('No more blocks fit today', 'Increase the study budget or come back tomorrow.', '') :
-    empty('Nothing pending today', 'Add a topic to your upcoming subjects when you have more to cover.', '<a class="outline" href="#prep">Open preparation</a>');
-  const warnings = dash.warnings.length ?
-    `<div class="panel"><h3>Needs attention</h3><ul class="warnings">${dash.warnings.map((item) => `<li>${escape(item.message)}</li>`).join('')}</ul></div>` : '';
-  return heading('Study today', '', dash.recommendations.length ? button('Add to calendar', 'study-calendar') : '') +
-    `<div class="split"><div>${blocks || blanks}</div><aside class="flow"><div class="panel flow">${budget}
-      ${dash.completedTodayMinutes || dash.scheduledMinutes ? `<p class="subtle">${dash.completedTodayMinutes} min studied · ${dash.scheduledMinutes} min planned</p>` : ''}</div>${warnings}</aside></div>`;
+  const choices = getStudyChoices(dash);
+  const selection = composer.selected ?? suggestedChoices(choices, dash.recommendations, composer.budget);
+  const selected = new Set(choices.map(({ id }) => id).filter((id) => selection.has(id)));
+  return plannerView({ state, dash, choices, selected, filter: composer.filter, plan: composer.plan,
+    budget: composer.budget, startTime: composer.startTime, busy: composer.busy, escape, button, humanTime }) +
+    `<div class="planner-strip resource-shortcut"><p>Looking for a sample paper, syllabus or admit card notice?</p><a class="outline" href="#references">Official CBSE resources ↗</a></div>`;
 }
 
 function scheduleView() {
@@ -113,8 +92,7 @@ function scheduleView() {
     button('Edit', 'edit-exam', exam.id, 'quiet') + button('Delete', 'delete-exam', exam.id, 'quiet'), 'exam-row', exam.id)).join('');
   const milestones = dash.milestones.map((item) => row(item.title, types[item.type] + ' · ' + dateText(item.date, item.time),
     button('Edit', 'edit-milestone', item.id, 'quiet') + button('Delete', 'delete-milestone', item.id, 'quiet'), '', item.id)).join('');
-  return heading('Exam schedule', '', button('Import CBSE', 'import') + button('Add exam', 'add-exam', '', 'solid') +
-    (state.exams.length || state.milestones.length ? button('Export .ics', 'export') : '')) +
+  return heading('Your papers', '', button('Choose CBSE subjects', 'import') + button('Add exam', 'add-exam', '', 'solid')) +
     (examRows || empty('No exams yet', 'Add your subjects and exam dates to see a countdown for each paper.', '')) +
     `<section class="group"><div class="section-head"><h3>Important dates</h3>${button('Add date', 'add-milestone')}</div>
       ${milestones || '<p class="empty-line">No practicals, admit card dates, pre-boards or results added yet.</p>'}</section>`;
@@ -127,25 +105,40 @@ function prepView() {
       `<a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">${escape(item.title)} ↗</a>`).join('');
     const topics = subject.topics.map((topic) => {
       const done = topic.completedAt !== null;
-      const meta = `Target ${dateText(topic.targetDate)} · ${done ? 'Done' : `${topic.remainingMinutes} min left`}`;
+      const review = revisionStatus(topic, dash.exams.find((item) => item.id === exam.id));
+      const meta = done ? (review === 'flagged' ? 'Flagged for revision' : review === 'suggested' ? 'Revision suggested' : 'Prepared') :
+        `Target ${dateText(topic.targetDate)} · ${topic.remainingMinutes} min left`;
       return row(topic.title, meta,
         (!done ? button('Log time', 'log', topic.id, 'quiet') : '') +
-        button(done ? 'Reopen' : 'Mark done', done ? 'reopen' : 'complete', topic.id) +
+        (done ? button(review ? 'Mark revised' : 'Flag for revision', review ? 'record-revision' : 'flag-revision', topic.id) +
+          (review ? button('Dismiss', 'snooze-revision', topic.id, 'quiet') : '') :
+          button('Mark prepared', 'complete', topic.id)) +
         button('Edit', 'edit-topic', topic.id, 'quiet') + button('Delete', 'delete-topic', topic.id, 'quiet'), '', topic.id);
     }).join('');
     return `<article class="subject"><div class="subject-head"><div><h3>${escape(subject.subject)}</h3>
       <p class="subtle">${subject.totalCount ? `${subject.completedCount} of ${subject.totalCount} topics done · ${subject.progressPercent}%` : 'No topics yet'}</p></div>
-      <div class="action-row">${syllabusDraft(exam, dash.today, state.topics).length ? button('Load CBSE syllabus', 'load-syllabus', exam.id) : ''}${button('Paste syllabus', 'syllabus', exam.id)}${button('Add topic', 'add-topic', exam.id, 'solid')}</div></div>
+      <div class="action-row">${subject.totalCount ? button('Check prepared chapters', 'check-chapters', exam.id) : ''}${syllabusDraft(exam, dash.today, state.topics).length ? button('Load CBSE syllabus', 'load-syllabus', exam.id) : ''}${button('Add topic', 'add-topic', exam.id, 'quiet')}</div></div>
       ${subject.totalCount ? `<progress value="${subject.progressPercent}" max="100" data-subject-id="${exam.id}" aria-label="${escape(subject.subject)} progress"></progress>` : ''}
-      ${topics}<details><summary>Study resources</summary><div class="links">${resources}</div></details></article>`;
+      <details><summary>View ${subject.totalCount} chapters and revision</summary>${topics}</details><details><summary>Study resources</summary><div class="links">${resources}</div></details></article>`;
   }).join('');
-  return heading('Subject preparation', '') + (subjects ||
-    empty('Add a subject', 'Add an exam to start tracking its chapters and target dates.', button('Add exam', 'add-exam', '', 'solid')));
+  return heading('Your subjects', '', button('Choose CBSE subjects', 'import', '', 'solid')) + (subjects ||
+    empty('Start with your papers', 'Choose CBSE subjects to load the chapter lists automatically.', button('Choose CBSE subjects', 'import', '', 'solid')));
+}
+
+function referencesView() {
+  return heading('Official documents', '') + `<div class="reference-grid">${CBSE_DOCUMENTS.map(({ title, detail, url }) =>
+    `<a class="reference-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer"><div>
+      <h3>${escape(title)}</h3><p>${escape(detail)}</p></div><span aria-hidden="true">↗</span></a>`).join('')}</div>`;
 }
 
 function updateData() {
   state = store.getSnapshot();
   dash = deriveDashboard(state);
+  if (composer?.date !== dash.today) {
+    const plan = readDayPlan(dash.today);
+    composer = { date: dash.today, plan, filter: 'selected', selected: plan?.selectedIds ? new Set(plan.selectedIds) : null,
+      startTime: plan?.startTime ?? defaultStart(), budget: plan?.budget ?? state.dailyBudgetMinutes };
+  }
 }
 
 function render() {
@@ -164,7 +157,7 @@ function render() {
     });
   }
   if (hero.dataset.view && changedView && animate) {
-    sweepScene($('scene-transition'), view === 'schedule' ? '#1100ee' : '#f4f3ff');
+    sweepScene($('scene-transition'), view === 'today' || view === 'prep' ? '#f4f3ff' : '#3929ff');
   }
   hero.dataset.view = view;
   updateData();
@@ -174,7 +167,7 @@ function render() {
     else link.removeAttribute('aria-current');
   });
   renderHero(view);
-  $('workspace').innerHTML = ({ today: todayView, schedule: scheduleView, prep: prepView })[view]();
+  $('workspace').innerHTML = ({ today: todayView, schedule: scheduleView, prep: prepView, references: referencesView })[view]();
   if (animate) {
     const animated = $('workspace').querySelectorAll(changedView ? '.section-head, .row, .subject, .panel' : '[data-row-id]');
     Array.from(animated).slice(0, 16).forEach((item, index) => {
@@ -248,26 +241,168 @@ function topicForm(examId, topic) {
     });
 }
 
-function download(data, name) {
-  const url = URL.createObjectURL(new Blob([data], { type: 'text/calendar;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+let pickedPapers = new Set();
+
+function chooseSubjects(grade = 10) {
+  const groups = new Map();
+  for (const paper of CBSE_PAPERS.filter((paper) => paper.grade === grade)) {
+    if (!groups.has(paper.group)) groups.set(paper.group, []);
+    groups.get(paper.group).push(paper);
+  }
+  const groupsMarkup = Array.from(groups, ([name, papers]) => `<fieldset class="choice-group"><legend>${escape(name)}</legend>
+    ${papers.map((paper) => {
+      const added = state.exams.some((item) => item.presetCode === paper.code);
+      return `<label class="check"><input type="checkbox" name="paper" value="${paper.code}" ${added || pickedPapers.has(paper.code) ? 'checked' : ''} ${added ? 'disabled' : ''}>
+        <span><strong>${escape(paper.subject)}</strong><br><small>${paper.paperCode} · ${dateText(paper.date)}${added ? ' · Added' : ''}</small></span></label>`;
+    }).join('')}</fieldset>`).join('');
+  dialog('Choose your subjects', `<div class="mode-switch" aria-label="Choose a CBSE class">
+      <button type="button" data-action="choose-class" data-id="10" aria-pressed="${grade === 10}">Class 10</button>
+      <button type="button" data-action="choose-class" data-id="12" aria-pressed="${grade === 12}">Class 12</button></div>
+      <div class="dialog-list catalog-list">${groupsMarkup}</div>
+      <div class="action-row"><a href="${CBSE_DATE_SHEET.replace('#page=4', grade === 12 ? '#page=8' : '#page=4')}" target="_blank" rel="noopener noreferrer">Official date sheet ↗</a>
+      ${button('Add a different subject', 'add-exam', '', 'quiet')}</div>`, () => {
+    if (!pickedPapers.size) throw new Error('Select at least one subject.');
+    const ids = store.importCbsePapers([...pickedPapers]);
+    pickedPapers.clear();
+    for (const item of store.getSnapshot().exams.filter((entry) => ids.includes(entry.id))) {
+      store.addTopics(item.id, syllabusDraft(item, dash.today, store.getSnapshot().topics));
+    }
+    composer.selected = null;
+    if (ids.length) {
+      readinessDialog(ids);
+      return false;
+    }
+  }, 'Add subjects and chapters');
 }
 
-function calendar() {
-  dialog('Schedule study time', field('Start time (IST)', 'startTime', 'time', '', 'required') +
-    field('Break between sessions (minutes)', 'gap', 'number', 5, 'required min="0" max="120"'), (data) => {
-    const blocks = scheduleStudyBlocks(deriveDashboard(store.getSnapshot()), { startTime: data.get('startTime'), gapMinutes: Number(data.get('gap')) });
-    dialog('Add study sessions', `<div class="dialog-list">${blocks.map((block) => row(block.title,
-      `${humanTime.format(block.startsAt)} – ${humanTime.format(block.endsAt)} IST`,
-      `<a class="outline" href="${escape(block.googleCalendarUrl)}" target="_blank" rel="noopener noreferrer">Google Calendar ↗</a>`)).join('')}</div>
-      <div class="action-row">${button('Download whole plan', 'save-study', '', 'solid')}</div>`);
-    $('dialog').studyCalendar = buildStudyCalendarFile(blocks);
-    return false;
-  }, 'Preview sessions');
+function readinessDialog(examIds) {
+  const data = store.getSnapshot();
+  const subjects = data.exams.filter((exam) => (!examIds || examIds.includes(exam.id)) &&
+    data.topics.some((topic) => topic.examId === exam.id));
+  if (!subjects.length) {
+    dialog('Prepared chapters', '<p>Add chapters to a subject before checking them off.</p><a class="outline" href="#prep" data-action="close">Open subjects</a>');
+    return;
+  }
+  dialog('What have you already prepared?', `<p class="subtle">Check the chapters you’ve prepared. Leave the rest unchecked to study later.</p>
+    <div class="dialog-list readiness-list">${subjects.map((exam, index) => `<details ${index === 0 ? 'open' : ''}>
+      <summary>${escape(exam.subject)}</summary>
+      <div class="action-row">${button('Select all', 'ready-all', '', 'quiet')}${button('Clear', 'ready-none', '', 'quiet')}</div>
+      ${data.topics.filter((topic) => topic.examId === exam.id).map((topic) =>
+        `<label class="check"><input type="checkbox" name="chapter" value="${topic.id}" ${topic.completedAt !== null ? 'checked' : ''}>${escape(topic.title)}</label>`).join('')}
+    </details>`).join('')}</div>`, (form) => {
+    const selected = form.getAll('chapter');
+    for (const exam of subjects) store.setPreparedTopics(exam.id, selected);
+    composer.selected = null;
+    render();
+  }, 'Save preparation checklist');
+}
+
+function saveTimetable(next) {
+  if (next.blocks.length) timeBlocks(next);
+  saveDayPlan(next);
+  composer.plan = next;
+  render();
+}
+
+async function generateTimetable(form) {
+  if (composer.busy) return;
+  const draft = composer;
+  const choices = getStudyChoices(dash);
+  const picked = draft.selected ?? suggestedChoices(choices, dash.recommendations, draft.budget);
+  const items = choices.filter((item) => picked.has(item.id));
+  if (!items.length) throw new Error('Choose at least one chapter to plan.');
+  const data = new FormData(form);
+  const startTime = String(data.get('start'));
+  const budget = Number(data.get('budget'));
+  const startsAt = stamp(dash.today, startTime);
+  const dayEnd = stamp(dash.today) + 86_400_000;
+  if (!Number.isFinite(startsAt) || startsAt < Math.floor(Date.now() / 60_000) * 60_000) throw new Error('Choose a start time later today.');
+  if (startsAt + budget * 60_000 > dayEnd) throw new Error('Choose an earlier start or a shorter study window.');
+  const feasible = items.filter(({ examId }) => dash.exams.find((exam) => exam.id === examId).startsAt > startsAt);
+  if (!feasible.length) throw new Error('These exams start before your study window. Choose a different chapter or time.');
+  draft.startTime = startTime;
+  draft.budget = budget;
+  draft.busy = true;
+  render();
+  try {
+    let result = null;
+    try { result = await requestStudyDraft({ mode: 'day-plan', budget, topics: feasible.slice(0, 36) }); }
+    catch { message('AI is unavailable. Your timetable was built from the selected chapters.'); }
+    if (composer !== draft) return;
+    const sessions = result?.sessions ?? buildDefaultSessions(feasible, budget);
+    const plan = assembleTimetable(draft.date, startTime, budget, feasible, sessions, draft.plan);
+    plan.omitted += items.length - feasible.length;
+    plan.source = result ? 'ai' : 'chapters';
+    plan.selectedIds = items.map(({ id }) => id);
+    saveTimetable(plan);
+    if (currentView() === 'today' && matchMedia('(max-width: 800px)').matches) $('timetable')?.scrollIntoView({ block: 'start' });
+  } finally {
+    draft.busy = false;
+    if (composer === draft) render();
+  }
+}
+
+function editPlanBlock(id) {
+  const plan = composer.plan;
+  const block = plan.blocks.find((entry) => entry.id === id);
+  dialog('Edit study block', field('Minutes', 'duration', 'number', block.minutes, 'required min="5" max="180"') +
+    (block.topicId ? field('What to do in this block', 'focus', 'text', block.focus, 'maxlength="200"') : '') +
+    button('Remove block', 'remove-block', id, 'quiet'), (data) => {
+    const minutes = Number(data.get('duration'));
+    saveTimetable({ ...plan, blocks: plan.blocks.map((entry) => entry.id === id ?
+      { ...entry, minutes, focus: data.get('focus') ?? entry.focus } : entry) });
+  });
+}
+
+function finishPlanBlock(id) {
+  const block = composer.plan.blocks.find((entry) => entry.id === id);
+  const finish = () => saveTimetable({ ...composer.plan, blocks: composer.plan.blocks.map((entry) =>
+    entry.id === id ? { ...entry, finished: true } : entry) });
+  if (block.kind === 'revision') {
+    store.recordRevision(block.topicId);
+    finish();
+    message('Revision recorded.');
+  } else {
+    dialog('Finish study block', field('Minutes studied', 'duration', 'number', block.minutes, 'required min="1" max="180"') +
+      '<label class="check"><input type="checkbox" name="prepared"> I’m ready to mark this chapter prepared</label>', (data) => {
+      if (store.getSnapshot().topics.find((topic) => topic.id === block.topicId)?.completedAt === null) {
+        store.logStudyMinutes(block.topicId, Number(data.get('duration')));
+        if (data.has('prepared')) store.setTopicDone(block.topicId, true);
+      }
+      finish();
+    }, 'Record study');
+  }
+}
+
+function calendarPreviewLink(block) {
+  const date = (timestamp) => new Date(timestamp).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  return 'https://calendar.google.com/calendar/r/eventedit?' + new URLSearchParams({
+    action: 'TEMPLATE', text: `${block.title} · ${block.subject}`, details: block.focus,
+    dates: date(block.startsAt) + '/' + date(block.endsAt), stz: timeZone, etz: timeZone,
+  });
+}
+
+async function addDayCalendar() {
+  const plan = composer.plan;
+  const blocks = timeBlocks(plan).filter((block) => block.kind !== 'break');
+  if (!blocks.length) throw new Error('Add a study block to your timetable first.');
+  if (!calendarClient?.isConfigured()) {
+    dialog('Google Calendar', '<p>Direct calendar connection is awaiting Google setup. You can still open individual study blocks in Google Calendar.</p>' +
+      `<div class="dialog-list">${blocks.map((block) => row(block.title, `${humanTime.format(block.startsAt)} IST`,
+        `<a class="outline" href="${escape(calendarPreviewLink(block))}" target="_blank" rel="noopener noreferrer">Open in Calendar ↗</a>`)).join('')}</div>`);
+    return;
+  }
+  dialog('Google Calendar', '<p>Connecting to Google and adding your study blocks…</p>');
+  try {
+    const result = await calendarClient.addPlan(blocks);
+    if (!$('dialog').open) return;
+    const problems = result.failed.map(({ message }) => `<li>${escape(message)}</li>`).join('');
+    dialog('Google Calendar', `<p>${result.added} added · ${result.updated} updated${result.failed.length ? ` · ${result.failed.length} failed` : ''}</p>
+      ${problems ? `<ul>${problems}</ul>${button('Retry timetable', 'add-day-calendar', '', 'outline')}` : ''}
+      <a class="solid" href="https://calendar.google.com/calendar/" target="_blank" rel="noopener noreferrer">Open Google Calendar ↗</a>`);
+  } catch (error) {
+    if ($('dialog').open) dialog('Google Calendar', `<p class="error">${escape(error.message)}</p>${button('Try again', 'add-day-calendar')}`);
+  }
 }
 
 function aiAccess() {
@@ -372,7 +507,33 @@ document.addEventListener('click', (event) => {
     'edit-topic': () => topicForm(topic.examId, topic),
     'delete-topic': () => confirmRemove('topic', () => store.removeTopic(id)),
     complete: () => { store.setTopicDone(id, true); message('Topic marked done.'); },
-    reopen: () => store.setTopicDone(id, false),
+    'flag-revision': () => store.setRevisionFlag(id),
+    'snooze-revision': () => store.snoozeRevision(id),
+    'record-revision': () => store.recordRevision(id),
+    'check-chapters': () => readinessDialog(id ? [id] : undefined),
+    'choose-class': () => chooseSubjects(Number(id)),
+    'ready-all': () => target.closest('details').querySelectorAll('[name="chapter"]').forEach((input) => { input.checked = true; }),
+    'ready-none': () => target.closest('details').querySelectorAll('[name="chapter"]').forEach((input) => { input.checked = false; }),
+    'filter-chapters': () => { composer.filter = id; render(); },
+    'suggest-chapters': () => { composer.selected = null; composer.filter = 'selected'; render(); },
+    'edit-block': () => editPlanBlock(id),
+    'remove-block': () => {
+      saveTimetable({ ...composer.plan, blocks: composer.plan.blocks.filter((block) => block.id !== id) });
+      $('dialog').close();
+    },
+    'move-block': () => {
+      const blocks = [...composer.plan.blocks];
+      const index = blocks.findIndex((block) => block.id === id);
+      if (index > 0) {
+        [blocks[index - 1], blocks[index]] = [blocks[index], blocks[index - 1]];
+        saveTimetable({ ...composer.plan, blocks });
+      }
+    },
+    'done-block': () => finishPlanBlock(id),
+    'add-break': () => saveTimetable({ ...composer.plan, blocks: [...composer.plan.blocks, {
+      id: crypto.randomUUID(), kind: 'break', title: 'Break', minutes: 5, focus: '',
+    }] }),
+    'add-day-calendar': () => addDayCalendar().catch((error) => message(error.message)),
     log: () => dialog('Log study time', field('Minutes studied', 'minutes', 'number', '', 'required min="1" max="1440"'),
       (data) => store.logStudyMinutes(id, Number(data.get('minutes'))), 'Log time'),
     syllabus: () => syllabus(exam),
@@ -381,31 +542,20 @@ document.addEventListener('click', (event) => {
       store.addTopics(id, topics);
       message(`${topics.length} topics added to ${exam.subject}.`);
     },
-    session: () => sessionSteps(dash.recommendations.find((block) => block.topicId === id)),
-    'study-calendar': calendar,
-    'save-study': () => download($('dialog').studyCalendar, 'boardline-study-plan.ics'),
-    export: () => download(buildCalendarFile(state), 'boardline-exam-schedule.ics'),
-    import: () => dialog('Import CBSE Class 10', `<a href="${CBSE_DATE_SHEET}" target="_blank" rel="noopener noreferrer">Official 2027 date sheet ↗</a>
-      <div>${CBSE_PRESET.map((paper) => {
-        const added = state.exams.some((item) => item.presetCode === paper.code);
-        return `<label class="check"><input type="checkbox" name="paper" value="${paper.code}" ${added ? 'checked disabled' : ''}>
-        <span><strong>${paper.subject}</strong><br><span class="subtle">${dateText(paper.date, paper.time)}${added ? ' · Added' : ''}</span></span></label>`;
-      }).join('')}</div><label class="check"><input type="checkbox" name="syllabus" checked> Load syllabus topics and target dates</label>`, (data) => {
-        const codes = data.getAll('paper');
-        if (!codes.length) throw new Error('Select at least one paper.');
-        const ids = store.importCbsePapers(codes);
-        if (data.has('syllabus')) {
-          for (const item of store.getSnapshot().exams.filter((entry) => ids.includes(entry.id))) {
-            store.addTopics(item.id, syllabusDraft(item, dash.today, store.getSnapshot().topics));
-          }
-        }
-      }, 'Add selected papers'),
+    session: () => sessionSteps(composer.plan.blocks.find((block) => block.id === id)),
+    import: () => { pickedPapers = new Set(); chooseSubjects(state.exams.some((exam) => exam.presetCode?.startsWith('12:')) ? 12 : 10); },
   };
   try { actions[action]?.(); }
   catch (error) { message(error.message); }
 });
 
 document.addEventListener('submit', async (event) => {
+  if (event.target.id === 'plan-composer') {
+    event.preventDefault();
+    try { await generateTimetable(event.target); }
+    catch (error) { message(error.message); }
+    return;
+  }
   if (event.target.id !== 'active-form' || !activeForm) return;
   event.preventDefault();
   const form = event.target;
@@ -425,9 +575,29 @@ document.addEventListener('submit', async (event) => {
 });
 
 document.addEventListener('change', (event) => {
-  if (event.target.id === 'budget') {
-    try { store.setDailyBudget(Number(event.target.value)); }
-    catch (error) { message(error.message); }
+  const input = event.target;
+  if (input.name === 'paper') {
+    if (input.checked) pickedPapers.add(input.value);
+    else pickedPapers.delete(input.value);
+  }
+  if (input.name === 'day-topic') {
+    composer.selected ??= suggestedChoices(getStudyChoices(dash), dash.recommendations, composer.budget);
+    if (input.checked) composer.selected.add(input.value);
+    else composer.selected.delete(input.value);
+    const count = composer.selected.size;
+    $('selection-count').textContent = `${count} chapter${count === 1 ? '' : 's'} selected`;
+  }
+  if (input.id === 'plan-budget') composer.budget = Number(input.value);
+  if (input.id === 'plan-start') {
+    const previous = composer.startTime;
+    try {
+      composer.startTime = input.value;
+      if (composer.plan && input.value) saveTimetable({ ...composer.plan, startTime: input.value });
+    } catch (error) {
+      composer.startTime = previous;
+      input.value = previous;
+      message(error.message);
+    }
   }
 });
 document.addEventListener('input', (event) => {

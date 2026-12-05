@@ -7,8 +7,9 @@ const origin = `http://127.0.0.1:${port}`;
 const key = process.env.GEMINI_API_KEY?.trim();
 const model = 'gemini-3.5-flash-lite';
 const files = new Set([
-  'index.html', 'boardline.css', 'boardline-ui.mjs', 'boardline-motion.mjs',
+  'index.html', 'privacy.html', 'boardline.css', 'boardline-ui.mjs', 'boardline-motion.mjs',
   'boardline.mjs', 'boardline-ai.mjs', 'boardline-browser-ai.mjs', 'boardline-syllabus.mjs', 'sw.js',
+  'boardline-cbse.mjs', 'boardline-calendar.mjs', 'boardline-day.mjs', 'boardline-planner-view.mjs',
 ]);
 const mime = { html: 'text/html', css: 'text/css', mjs: 'text/javascript', js: 'text/javascript' };
 
