@@ -51,10 +51,10 @@ export function createMotion(canvas) {
 
   function paint(time = 0) {
     context.clearRect(0, 0, width, height);
-    const size = small.matches ? Math.min(width * .38, height * .26) : Math.min(width * .24, height * .42);
-    const centerX = width * (small.matches ? .69 : .75);
-    const centerY = height * (small.matches ? .71 : .49);
-    context.fillStyle = mode === 'schedule' ? '#1100ee' : '#fff';
+    const size = Math.min(width * .45, height * .43);
+    const centerX = width * .5;
+    const centerY = height * .52;
+    context.fillStyle = '#232c40';
     for (const point of points) {
       const [x, y] = target(point, reduced.matches ? 0 : time);
       const wave = reduced.matches ? 0 : Math.sin(time * .0011 + point.angle) * (1.2 + point.jitter * 2);
@@ -74,7 +74,7 @@ export function createMotion(canvas) {
         point.y += point.dy;
       }
       const sizePx = point.mix < .12 ? 2.7 : 1.35;
-      context.globalAlpha = (.2 + point.jitter * .75) * (small.matches ? .58 : .82);
+      context.globalAlpha = .36 + point.jitter * .64;
       context.fillRect(point.x, point.y, sizePx, sizePx);
     }
     context.globalAlpha = 1;

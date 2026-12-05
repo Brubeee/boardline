@@ -4,6 +4,7 @@ import {
 } from './boardline.mjs';
 import { generateStudyDraft } from './boardline-ai.mjs';
 import { createMotion } from './boardline-motion.mjs';
+import { syllabusDraft } from './boardline-syllabus.mjs';
 
 const $ = (id) => document.getElementById(id);
 const budgetOptions = [30, 45, 60, 90, 120];
@@ -29,6 +30,12 @@ let activeForm;
 let dialogSource;
 
 function button(text, action, id = '', variant = 'outline') {
+  if (/^(edit|delete)-/.test(action)) {
+    const path = action.startsWith('edit')
+      ? '<path d="m13.5 5.5 5 5M5 19l4.5-1 10-10a1.4 1.4 0 0 0 0-2l-1.5-1.5a1.4 1.4 0 0 0-2 0l-10 10L5 19Z"/>'
+      : '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/>';
+    return `<button type="button" class="icon-button" data-action="${action}" data-id="${escape(id)}" aria-label="${text}" title="${text}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg></button>`;
+  }
   return `<button type="button" class="${variant}" data-action="${action}" data-id="${escape(id)}">${escape(text)}</button>`;
 }
 
@@ -66,8 +73,8 @@ function renderHero(view) {
     <a href="#workspace">${view === 'today' ? 'Study plan' : viewTitle[view]} ↓</a>`;
 }
 
-function row(title, meta, actions = '', extra = '') {
-  return `<div class="row"><div><p class="row-title">${escape(title)}</p><p class="row-meta">${escape(meta)}</p>${extra}</div>
+function row(title, meta, actions = '', variant = '') {
+  return `<div class="row ${variant}"><div><p class="row-title">${escape(title)}</p><p class="row-meta">${escape(meta)}</p></div>
     <div class="action-row row-actions">${actions}</div></div>`;
 }
 
@@ -102,15 +109,15 @@ function todayView() {
 
 function scheduleView() {
   const examRows = dash.exams.map((exam) => row(exam.subject, dateText(exam.date, exam.time),
-    `<strong class="count-text" data-exam-clock="${exam.id}">${exam.status === 'started' ? 'Started' : countdown(exam.countdown)}</strong>` +
-    button('Edit', 'edit-exam', exam.id, 'quiet') + button('Delete', 'delete-exam', exam.id, 'quiet'))).join('');
+    `<strong class="count-text" data-exam-clock="${exam.id}" ${exam.status === 'started' ? 'data-started' : ''}>${exam.status === 'started' ? 'Started' : countdown(exam.countdown)}</strong>` +
+    button('Edit', 'edit-exam', exam.id, 'quiet') + button('Delete', 'delete-exam', exam.id, 'quiet'), 'exam-row')).join('');
   const milestones = dash.milestones.map((item) => row(item.title, types[item.type] + ' · ' + dateText(item.date, item.time),
     button('Edit', 'edit-milestone', item.id, 'quiet') + button('Delete', 'delete-milestone', item.id, 'quiet'))).join('');
   return heading('Exam schedule', '', button('Import CBSE', 'import') + button('Add exam', 'add-exam', '', 'solid') +
     (state.exams.length || state.milestones.length ? button('Export .ics', 'export') : '')) +
     (examRows || empty('No exams yet', 'Add your subjects and exam dates to see a countdown for each paper.', '')) +
     `<section class="group"><div class="section-head"><h3>Important dates</h3>${button('Add date', 'add-milestone')}</div>
-      ${milestones || empty('No important dates yet', 'Add practicals, admit cards, pre-boards and results as dates are announced.', '')}</section>`;
+      ${milestones || '<p class="empty-line">No practicals, admit card dates, pre-boards or results added yet.</p>'}</section>`;
 }
 
 function prepView() {
@@ -128,7 +135,7 @@ function prepView() {
     }).join('');
     return `<article class="subject"><div class="subject-head"><div><h3>${escape(subject.subject)}</h3>
       <p class="subtle">${subject.totalCount ? `${subject.completedCount} of ${subject.totalCount} topics done · ${subject.progressPercent}%` : 'No topics yet'}</p></div>
-      <div class="action-row">${button('Paste syllabus', 'syllabus', exam.id)}${button('Add topic', 'add-topic', exam.id, 'solid')}</div></div>
+      <div class="action-row">${syllabusDraft(exam, dash.today, state.topics).length ? button('Load CBSE syllabus', 'load-syllabus', exam.id) : ''}${button('Paste syllabus', 'syllabus', exam.id)}${button('Add topic', 'add-topic', exam.id, 'solid')}</div></div>
       ${subject.totalCount ? `<progress value="${subject.progressPercent}" max="100" aria-label="${escape(subject.subject)} progress"></progress>` : ''}
       ${topics}<details><summary>Study resources</summary><div class="links">${resources}</div></details></article>`;
   }).join('');
@@ -144,6 +151,7 @@ function updateData() {
 function render() {
   const view = currentView();
   const hero = $('particles').parentElement;
+  const changedView = hero.dataset.view !== view;
   if (hero.dataset.view && hero.dataset.view !== view && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const wipe = document.createElement('div');
     wipe.className = 'ink-wipe';
@@ -163,6 +171,12 @@ function render() {
   });
   renderHero(view);
   $('workspace').innerHTML = ({ today: todayView, schedule: scheduleView, prep: prepView })[view]();
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const animated = $('workspace').querySelectorAll(changedView ? '.section-head, .row, .subject, .panel' : '.row, .subject progress');
+    Array.from(animated).slice(0, 12).forEach((item, index) => item.animate(
+      [{ opacity: .68, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 260, delay: Math.min(index * 20, 120), easing: 'ease-out', fill: 'backwards' }));
+  }
 }
 
 const field = (label, name, type, value = '', attrs = '') => `<div class="field"><label for="field-${name}">${label}</label>
@@ -336,6 +350,11 @@ document.addEventListener('click', (event) => {
     log: () => dialog('Log study time', field('Minutes studied', 'minutes', 'number', '', 'required min="1" max="1440"'),
       (data) => store.logStudyMinutes(id, Number(data.get('minutes'))), 'Log time'),
     syllabus: () => syllabus(exam),
+    'load-syllabus': () => {
+      const topics = syllabusDraft(exam, dash.today, state.topics);
+      store.addTopics(id, topics);
+      message(`${topics.length} topics added to ${exam.subject}.`);
+    },
     session: () => sessionSteps(dash.recommendations.find((block) => block.topicId === id)),
     'study-calendar': calendar,
     'save-study': () => download($('dialog').studyCalendar, 'boardline-study-plan.ics'),
@@ -345,10 +364,15 @@ document.addEventListener('click', (event) => {
         const added = state.exams.some((item) => item.presetCode === paper.code);
         return `<label class="check"><input type="checkbox" name="paper" value="${paper.code}" ${added ? 'checked disabled' : ''}>
         <span><strong>${paper.subject}</strong><br><span class="subtle">${dateText(paper.date, paper.time)}${added ? ' · Added' : ''}</span></span></label>`;
-      }).join('')}</div>`, (data) => {
+      }).join('')}</div><label class="check"><input type="checkbox" name="syllabus" checked> Load syllabus topics and target dates</label>`, (data) => {
         const codes = data.getAll('paper');
         if (!codes.length) throw new Error('Select at least one paper.');
-        store.importCbsePapers(codes);
+        const ids = store.importCbsePapers(codes);
+        if (data.has('syllabus')) {
+          for (const item of store.getSnapshot().exams.filter((entry) => ids.includes(entry.id))) {
+            store.addTopics(item.id, syllabusDraft(item, dash.today, store.getSnapshot().topics));
+          }
+        }
       }, 'Add selected papers'),
   };
   try { actions[action]?.(); }
