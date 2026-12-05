@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#1100ee">
+  <meta name="description" content="Track board exams, prepare by topic, and see what to study today.">
+  <title>Boardline</title>
+  <link rel="stylesheet" href="./boardline.css">
+  <script type="module" src="./boardline-ui.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="#today" aria-label="Boardline home">Boardline<span>.</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#today" data-view="today">Today</a>
+      <a href="#schedule" data-view="schedule">Schedule</a>
+      <a href="#prep" data-view="prep">Preparation</a>
+    </nav>
+    <button type="button" class="outline head-add" data-action="add-exam">Add exam <span aria-hidden="true">+</span></button>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-content" id="hero-content"></div>
+      <canvas id="particles" aria-hidden="true"></canvas>
+      <div class="hero-foot" id="hero-foot"></div>
+    </section>
+    <section class="workspace" id="workspace" aria-label="Boardline planner"></section>
+  </main>
+  <footer><a href="#today" class="wordmark">Boardline<span>.</span></a><span>Board exam planner</span></footer>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div id="dialog-body"></div>
+  </dialog>
+  <p id="notice" class="notice" role="status" hidden></p>
+</body>
+</html>
