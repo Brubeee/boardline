@@ -5,7 +5,7 @@ import { CBSE_DOCUMENTS } from './boardline-cbse.mjs';
 import { createCalendarClient } from './boardline-calendar.mjs';
 import { assembleTimetable, buildDefaultSessions, defaultStart, readDayPlan, revisionStatus, saveDayPlan, timeBlocks } from './boardline-day.mjs';
 import { getStudyChoices, plannerView, suggestedChoices } from './boardline-planner-view.mjs';
-import { geminiKey, readSyllabusInput, requestStudyDraft, saveSyllabusInput, setGeminiKey } from './boardline-browser-ai.mjs';
+import { readSyllabusInput, requestStudyDraft, saveSyllabusInput } from './boardline-browser-ai.mjs';
 import { createMotion, sweepScene } from './boardline-motion.mjs';
 import { syllabusDraft } from './boardline-syllabus.mjs';
 
@@ -405,26 +405,12 @@ async function addDayCalendar() {
   }
 }
 
-function aiAccess() {
-  const connected = Boolean(geminiKey());
-  dialog('AI access', `<p class="subtle">${connected ? 'A Gemini key is connected in this tab.' :
-    'Connect your own Gemini Developer API key to draft topics and study steps on this device.'}</p>
-    ${field('Gemini API key', 'gemini-key', 'password', '', 'required autocomplete="off" spellcheck="false" maxlength="256"')}
-    <label class="check"><input type="checkbox" name="free-tier" required><span>I checked that this project is on the <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">Gemini API Free tier</a>.</span></label>
-    <p class="subtle">Gemini receives only the syllabus or study topic you ask it to generate. Your key stays in this tab.</p>
-    ${connected ? button('Disconnect key', 'disconnect-ai', '', 'quiet') : ''}`, (data) => {
-    const key = String(data.get('gemini-key')).trim();
-    if (!/^[A-Za-z0-9_.-]{20,256}$/.test(key)) throw new Error('Paste the complete API key.');
-    setGeminiKey(key);
-  }, connected ? 'Replace key' : 'Connect Gemini');
-}
-
 function syllabus(exam) {
   dialog('Draft study topics', `<div class="field"><label for="syllabus-text">Paste your syllabus or chapter list</label>
     <textarea id="syllabus-text" data-exam-id="${escape(exam.id)}" name="syllabus" required maxlength="12000" placeholder="Paste one chapter or topic per line">${escape(readSyllabusInput(exam.id))}</textarea></div>`, async (data) => {
     const sourceForm = $('active-form');
     const syllabusText = data.get('syllabus');
-    const generated = await requestStudyDraft({ mode: 'syllabus', subject: exam.subject, syllabus: syllabusText.trim() });
+    const generated = await requestStudyDraft({ mode: 'syllabus', subject: exam.subject, syllabus: syllabusText.trim() }).catch(() => null);
     if (!$('dialog').open || sourceForm !== $('active-form')) return false;
     const known = new Set(state.topics.filter((topic) => topic.examId === exam.id).map((topic) => topic.title.toLowerCase()));
     const entries = generated?.topics ?? syllabusText.split(/\r?\n/).map((line) => ({
@@ -492,8 +478,6 @@ document.addEventListener('click', (event) => {
   const topic = state.topics.find((entry) => entry.id === id);
   const actions = {
     close: () => $('dialog').close(),
-    'ai-access': aiAccess,
-    'disconnect-ai': () => { setGeminiKey(''); $('dialog').close(); message('Gemini key disconnected.'); },
     'add-exam': () => examForm(),
     'edit-exam': () => examForm(exam),
     'delete-exam': () => confirmRemove('exam', () => {

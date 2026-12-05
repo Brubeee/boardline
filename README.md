@@ -10,7 +10,7 @@ Boardline turns board exam dates and unfinished chapters into a daily study plan
 
 **Today → Build my timetable** uses the selected chapters and available time. AI can write focused activities for each block. The same planning flow works with chapter-based suggestions when AI is unavailable.
 
-Use **AI access** to connect your own Gemini Developer API key from a project on the Free tier. Boardline uses Gemini 3.5 Flash-Lite and keeps the key in the current browser tab. Disconnect it from the same menu. The Gemini API tier is managed separately from a Google AI Pro subscription. [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
+The GitHub Pages version is static and does not call the hosted Gemini API or ask visitors for a key.
 
 Boardline can also use Chrome’s built-in model when it is ready on the device. The planner and standard study tools work without an AI connection. Planner data, pasted syllabuses and recent AI drafts are saved on the device. After the first successful visit, the site can reopen offline.
 
