@@ -2,8 +2,8 @@ import {
   buildCalendarFile, buildStudyCalendarFile, CBSE_DATE_SHEET, CBSE_PRESET, createBoardlineStore,
   deriveDashboard, getStudyResources, scheduleStudyBlocks,
 } from './boardline.mjs';
-import { generateStudyDraft } from './boardline-ai.mjs';
-import { createMotion } from './boardline-motion.mjs';
+import { geminiKey, readSyllabusInput, requestStudyDraft, saveSyllabusInput, setGeminiKey } from './boardline-browser-ai.mjs';
+import { createMotion, sweepScene } from './boardline-motion.mjs';
 import { syllabusDraft } from './boardline-syllabus.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -73,8 +73,8 @@ function renderHero(view) {
     <a href="#workspace">${view === 'today' ? 'Study plan' : viewTitle[view]} ↓</a>`;
 }
 
-function row(title, meta, actions = '', variant = '') {
-  return `<div class="row ${variant}"><div><p class="row-title">${escape(title)}</p><p class="row-meta">${escape(meta)}</p></div>
+function row(title, meta, actions = '', variant = '', key = '') {
+  return `<div class="row ${variant}" ${key ? `data-row-id="${escape(key)}"` : ''}><div><p class="row-title">${escape(title)}</p><p class="row-meta">${escape(meta)}</p></div>
     <div class="action-row row-actions">${actions}</div></div>`;
 }
 
@@ -93,7 +93,7 @@ function todayView() {
     const meta = `${block.subject} · ${block.minutes} min · ${block.reason}${block.partial ? ' · partial session' : ''}`;
     const actions = button('Study steps', 'session', block.topicId, 'quiet') +
       button('Log time', 'log', block.topicId) + button('Mark done', 'complete', block.topicId, 'solid');
-    return row((block.resumed ? 'Continue ' : '') + block.title, meta, actions);
+    return row((block.resumed ? 'Continue ' : '') + block.title, meta, actions, '', block.topicId);
   }).join('');
   const blanks = !state.exams.length ? empty('Start with an exam', 'Add an exam or select your papers from the official CBSE schedule.',
       button('Add exam', 'add-exam', '', 'solid') + button('Import CBSE Class 10', 'import')) :
@@ -110,9 +110,9 @@ function todayView() {
 function scheduleView() {
   const examRows = dash.exams.map((exam) => row(exam.subject, dateText(exam.date, exam.time),
     `<strong class="count-text" data-exam-clock="${exam.id}" ${exam.status === 'started' ? 'data-started' : ''}>${exam.status === 'started' ? 'Started' : countdown(exam.countdown)}</strong>` +
-    button('Edit', 'edit-exam', exam.id, 'quiet') + button('Delete', 'delete-exam', exam.id, 'quiet'), 'exam-row')).join('');
+    button('Edit', 'edit-exam', exam.id, 'quiet') + button('Delete', 'delete-exam', exam.id, 'quiet'), 'exam-row', exam.id)).join('');
   const milestones = dash.milestones.map((item) => row(item.title, types[item.type] + ' · ' + dateText(item.date, item.time),
-    button('Edit', 'edit-milestone', item.id, 'quiet') + button('Delete', 'delete-milestone', item.id, 'quiet'))).join('');
+    button('Edit', 'edit-milestone', item.id, 'quiet') + button('Delete', 'delete-milestone', item.id, 'quiet'), '', item.id)).join('');
   return heading('Exam schedule', '', button('Import CBSE', 'import') + button('Add exam', 'add-exam', '', 'solid') +
     (state.exams.length || state.milestones.length ? button('Export .ics', 'export') : '')) +
     (examRows || empty('No exams yet', 'Add your subjects and exam dates to see a countdown for each paper.', '')) +
@@ -131,12 +131,12 @@ function prepView() {
       return row(topic.title, meta,
         (!done ? button('Log time', 'log', topic.id, 'quiet') : '') +
         button(done ? 'Reopen' : 'Mark done', done ? 'reopen' : 'complete', topic.id) +
-        button('Edit', 'edit-topic', topic.id, 'quiet') + button('Delete', 'delete-topic', topic.id, 'quiet'));
+        button('Edit', 'edit-topic', topic.id, 'quiet') + button('Delete', 'delete-topic', topic.id, 'quiet'), '', topic.id);
     }).join('');
     return `<article class="subject"><div class="subject-head"><div><h3>${escape(subject.subject)}</h3>
       <p class="subtle">${subject.totalCount ? `${subject.completedCount} of ${subject.totalCount} topics done · ${subject.progressPercent}%` : 'No topics yet'}</p></div>
       <div class="action-row">${syllabusDraft(exam, dash.today, state.topics).length ? button('Load CBSE syllabus', 'load-syllabus', exam.id) : ''}${button('Paste syllabus', 'syllabus', exam.id)}${button('Add topic', 'add-topic', exam.id, 'solid')}</div></div>
-      ${subject.totalCount ? `<progress value="${subject.progressPercent}" max="100" aria-label="${escape(subject.subject)} progress"></progress>` : ''}
+      ${subject.totalCount ? `<progress value="${subject.progressPercent}" max="100" data-subject-id="${exam.id}" aria-label="${escape(subject.subject)} progress"></progress>` : ''}
       ${topics}<details><summary>Study resources</summary><div class="links">${resources}</div></details></article>`;
   }).join('');
   return heading('Subject preparation', '') + (subjects ||
@@ -152,15 +152,19 @@ function render() {
   const view = currentView();
   const hero = $('particles').parentElement;
   const changedView = hero.dataset.view !== view;
-  if (hero.dataset.view && hero.dataset.view !== view && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const wipe = document.createElement('div');
-    wipe.className = 'ink-wipe';
-    hero.append(wipe);
-    wipe.animate([
-      { clipPath: 'polygon(100% 0,100% 0,100% 100%,100% 100%,100% 75%,100% 50%,100% 25%)', opacity: 0.85 },
-      { clipPath: 'polygon(100% 0,99% 0,99% 100%,28% 100%,41% 75%,19% 50%,39% 25%)', opacity: 0.55 },
-      { clipPath: 'polygon(100% 0,100% 0,100% 100%,100% 100%,100% 75%,100% 50%,100% 25%)', opacity: 0 },
-    ], { duration: 530, easing: 'cubic-bezier(.22,.72,.25,1)' }).finished.then(() => wipe.remove(), () => wipe.remove());
+  const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const positions = new Map();
+  const progress = new Map();
+  if (animate && !changedView) {
+    $('workspace').querySelectorAll('[data-row-id]').forEach((item) => {
+      positions.set(item.dataset.rowId, item.getBoundingClientRect().top);
+    });
+    $('workspace').querySelectorAll('progress[data-subject-id]').forEach((item) => {
+      progress.set(item.dataset.subjectId, item.value);
+    });
+  }
+  if (hero.dataset.view && changedView && animate) {
+    sweepScene($('scene-transition'), view === 'schedule' ? '#1100ee' : '#f4f3ff');
   }
   hero.dataset.view = view;
   updateData();
@@ -171,11 +175,30 @@ function render() {
   });
   renderHero(view);
   $('workspace').innerHTML = ({ today: todayView, schedule: scheduleView, prep: prepView })[view]();
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const animated = $('workspace').querySelectorAll(changedView ? '.section-head, .row, .subject, .panel' : '.row, .subject progress');
-    Array.from(animated).slice(0, 12).forEach((item, index) => item.animate(
-      [{ opacity: .68, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }],
-      { duration: 260, delay: Math.min(index * 20, 120), easing: 'ease-out', fill: 'backwards' }));
+  if (animate) {
+    const animated = $('workspace').querySelectorAll(changedView ? '.section-head, .row, .subject, .panel' : '[data-row-id]');
+    Array.from(animated).slice(0, 16).forEach((item, index) => {
+      const previous = positions.get(item.dataset.rowId);
+      const offset = previous === undefined ? 12 : previous - item.getBoundingClientRect().top;
+      if (!changedView && previous !== undefined && Math.abs(offset) < 2) return;
+      item.animate(
+        [{ opacity: previous === undefined ? .48 : 1, transform: `translateY(${offset}px)` },
+          { opacity: 1, transform: 'none' }],
+        { duration: 420, delay: changedView ? Math.min(index * 25, 145) : 0, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'backwards' });
+    });
+    $('workspace').querySelectorAll('progress[data-subject-id]').forEach((item) => {
+      const previous = progress.get(item.dataset.subjectId);
+      const final = item.value;
+      if (previous === undefined || previous === final) return;
+      item.value = previous;
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (item.isConnected) item.value = final; }));
+    });
+    if (changedView) {
+      $('hero-content').animate([
+        { opacity: 0, transform: 'translateY(22px)', clipPath: 'inset(14% 0 0 0)' },
+        { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0 0)' },
+      ], { duration: 720, easing: 'cubic-bezier(.18,.75,.2,1)', fill: 'backwards' });
+    }
   }
 }
 
@@ -184,6 +207,7 @@ const field = (label, name, type, value = '', attrs = '') => `<div class="field"
 
 function dialog(title, content, submit, label = 'Save') {
   const modal = $('dialog');
+  const replacing = modal.open;
   if (!modal.open) dialogSource = document.activeElement;
   activeForm = submit;
   $('dialog-body').innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2>
@@ -191,6 +215,10 @@ function dialog(title, content, submit, label = 'Save') {
     ${submit ? `<form id="active-form">${content}<p class="error" id="form-error" role="alert" hidden></p>
        <button type="submit" class="solid">${label}</button></form>` : content}`;
   if (!modal.open) modal.showModal();
+  else if (replacing && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $('dialog-body').animate([{ opacity: .45, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 250, easing: 'ease-out' });
+  }
 }
 
 function examForm(exam) {
@@ -242,33 +270,26 @@ function calendar() {
   }, 'Preview sessions');
 }
 
-async function askModel(input) {
-  const endpoint = document.querySelector('meta[name="boardline-ai-endpoint"]')?.content;
-  if (endpoint) {
-    const response = await fetch(endpoint, {
-      method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify(input),
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!response.ok) throw new Error('Couldn’t generate a draft. Try again.');
-    return response.json();
-  }
-  const model = globalThis.LanguageModel;
-  if (!model || await model.availability() !== 'available') return null;
-  return generateStudyDraft(input, async ({ instructions, payload }) => {
-    const session = await model.create({ initialPrompts: [{ role: 'system', content: instructions }] });
-    try {
-      const output = await session.prompt(JSON.stringify(payload), { signal: AbortSignal.timeout(12_000) });
-      return JSON.parse(output.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
-    } finally { session.destroy(); }
-  });
+function aiAccess() {
+  const connected = Boolean(geminiKey());
+  dialog('AI access', `<p class="subtle">${connected ? 'A Gemini key is connected in this tab.' :
+    'Connect your own Gemini Developer API key to draft topics and study steps on this device.'}</p>
+    ${field('Gemini API key', 'gemini-key', 'password', '', 'required autocomplete="off" spellcheck="false" maxlength="256"')}
+    <label class="check"><input type="checkbox" name="free-tier" required><span>I checked that this project is on the <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">Gemini API Free tier</a>.</span></label>
+    <p class="subtle">Gemini receives only the syllabus or study topic you ask it to generate. Your key stays in this tab.</p>
+    ${connected ? button('Disconnect key', 'disconnect-ai', '', 'quiet') : ''}`, (data) => {
+    const key = String(data.get('gemini-key')).trim();
+    if (!/^[A-Za-z0-9_.-]{20,256}$/.test(key)) throw new Error('Paste the complete API key.');
+    setGeminiKey(key);
+  }, connected ? 'Replace key' : 'Connect Gemini');
 }
 
 function syllabus(exam) {
   dialog('Draft study topics', `<div class="field"><label for="syllabus-text">Paste your syllabus or chapter list</label>
-    <textarea id="syllabus-text" name="syllabus" required maxlength="12000" placeholder="Paste one chapter or topic per line"></textarea></div>`, async (data) => {
+    <textarea id="syllabus-text" data-exam-id="${escape(exam.id)}" name="syllabus" required maxlength="12000" placeholder="Paste one chapter or topic per line">${escape(readSyllabusInput(exam.id))}</textarea></div>`, async (data) => {
     const sourceForm = $('active-form');
     const syllabusText = data.get('syllabus');
-    const generated = await askModel({ mode: 'syllabus', subject: exam.subject, syllabus: syllabusText });
+    const generated = await requestStudyDraft({ mode: 'syllabus', subject: exam.subject, syllabus: syllabusText.trim() });
     if (!$('dialog').open || sourceForm !== $('active-form')) return false;
     const known = new Set(state.topics.filter((topic) => topic.examId === exam.id).map((topic) => topic.title.toLowerCase()));
     const entries = generated?.topics ?? syllabusText.split(/\r?\n/).map((line) => ({
@@ -306,7 +327,7 @@ function syllabus(exam) {
 async function sessionSteps(block) {
   dialog('Study steps', '<p>Preparing this study session…</p>');
   try {
-    const result = await askModel({ mode: 'session', subject: block.subject, topic: block.title, minutes: block.minutes });
+    const result = await requestStudyDraft({ mode: 'session', subject: block.subject, topic: block.title, minutes: block.minutes });
     const recall = Math.floor(block.minutes * .2);
     const review = Math.floor(block.minutes * .2);
     const steps = result?.steps ?? [
@@ -336,9 +357,14 @@ document.addEventListener('click', (event) => {
   const topic = state.topics.find((entry) => entry.id === id);
   const actions = {
     close: () => $('dialog').close(),
+    'ai-access': aiAccess,
+    'disconnect-ai': () => { setGeminiKey(''); $('dialog').close(); message('Gemini key disconnected.'); },
     'add-exam': () => examForm(),
     'edit-exam': () => examForm(exam),
-    'delete-exam': () => confirmRemove('exam', () => store.removeExam(id)),
+    'delete-exam': () => confirmRemove('exam', () => {
+      store.removeExam(id);
+      saveSyllabusInput(id, '');
+    }),
     'add-milestone': () => milestoneForm(),
     'edit-milestone': () => milestoneForm(milestone),
     'delete-milestone': () => confirmRemove('date', () => store.removeMilestone(id)),
@@ -404,6 +430,9 @@ document.addEventListener('change', (event) => {
     catch (error) { message(error.message); }
   }
 });
+document.addEventListener('input', (event) => {
+  if (event.target.id === 'syllabus-text') saveSyllabusInput(event.target.dataset.examId, event.target.value);
+});
 $('dialog').addEventListener('close', () => {
   activeForm = null;
   if (dialogSource?.isConnected) dialogSource.focus();
@@ -426,6 +455,9 @@ document.addEventListener('click', (event) => {
 });
 store.subscribe(render);
 render();
+if ('serviceWorker' in navigator && !document.querySelector('meta[name="boardline-ai-endpoint"]')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 setInterval(() => {
   const before = dash;
   updateData();
@@ -434,7 +466,14 @@ setInterval(() => {
     render();
     return;
   }
-  document.querySelectorAll('[data-clock]').forEach((node) => { node.textContent = dash.nextExam.countdown[node.dataset.clock]; });
+  document.querySelectorAll('[data-clock]').forEach((node) => {
+    const value = String(dash.nextExam.countdown[node.dataset.clock]);
+    if (node.textContent === value) return;
+    node.textContent = value;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) node.animate(
+      [{ opacity: .2, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 250, easing: 'ease-out' });
+  });
   document.querySelectorAll('[data-exam-clock]').forEach((node) => {
     const exam = dash.exams.find((entry) => entry.id === node.dataset.examClock);
     node.textContent = exam.status === 'started' ? 'Started' : countdown(exam.countdown);

@@ -8,9 +8,9 @@ const key = process.env.GEMINI_API_KEY?.trim();
 const model = 'gemini-3.5-flash-lite';
 const files = new Set([
   'index.html', 'boardline.css', 'boardline-ui.mjs', 'boardline-motion.mjs',
-  'boardline.mjs', 'boardline-ai.mjs', 'boardline-syllabus.mjs',
+  'boardline.mjs', 'boardline-ai.mjs', 'boardline-browser-ai.mjs', 'boardline-syllabus.mjs', 'sw.js',
 ]);
-const mime = { html: 'text/html', css: 'text/css', mjs: 'text/javascript' };
+const mime = { html: 'text/html', css: 'text/css', mjs: 'text/javascript', js: 'text/javascript' };
 
 async function gemini({ instructions, payload }) {
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {

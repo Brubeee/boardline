@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#1100ee">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="description" content="Track board exams, prepare by topic, and see what to study today.">
   <title>Boardline</title>
   <link rel="stylesheet" href="./boardline.css">
@@ -18,7 +19,10 @@
       <a href="#schedule" data-view="schedule">Schedule</a>
       <a href="#prep" data-view="prep">Preparation</a>
     </nav>
-    <button type="button" class="outline head-add" data-action="add-exam">Add exam <span aria-hidden="true">+</span></button>
+    <div class="header-actions">
+      <button type="button" class="quiet" data-action="ai-access">AI access</button>
+      <button type="button" class="outline head-add" data-action="add-exam">Add exam <span aria-hidden="true">+</span></button>
+    </div>
   </header>
   <main id="main" tabindex="-1">
     <section class="hero" aria-labelledby="hero-title">
@@ -33,5 +37,6 @@
     <div id="dialog-body"></div>
   </dialog>
   <p id="notice" class="notice" role="status" hidden></p>
+  <canvas id="scene-transition" aria-hidden="true"></canvas>
 </body>
 </html>

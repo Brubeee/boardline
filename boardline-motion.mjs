@@ -1,128 +1,216 @@
+const TAU = Math.PI * 2;
+const REDUCED = '(prefers-reduced-motion: reduce)';
+const SHAPES = {
+  today: [1, 0, 0],
+  schedule: [0, 1, 0],
+  prep: [0, 0, 1],
+};
+
+function outlineRadius(angle, width, height, power) {
+  return (Math.abs(Math.cos(angle) / width) ** power + Math.abs(Math.sin(angle) / height) ** power) ** (-1 / power);
+}
+
+function stroke(ctx, coordinates, width) {
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  coordinates.forEach(([x, y], index) => index === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+  ctx.stroke();
+}
+
 export function createMotion(canvas) {
-  const context = canvas.getContext('2d');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const small = matchMedia('(max-width: 760px)');
-  const count = small.matches ? 1050 : 2400;
-  const points = Array.from({ length: count }, (_, index) => {
-    const angle = index * 2.39996323;
-    const radius = Math.sqrt((index + 0.5) / count);
-    const mix = ((index * 977) % count) / count;
-    const jitter = ((index * 1171) % count) / count;
-    return { angle, radius, mix, jitter, x: 0, y: 0, dx: 0, dy: 0 };
-  });
+  const ctx = canvas.getContext('2d');
+  const reduced = matchMedia(REDUCED);
+  const hero = canvas.parentElement;
+  const pointer = { x: -1000, y: -1000 };
+  const droplets = Array.from({ length: 62 }, (_, index) => ({
+    angle: index * 2.39996323,
+    band: ((index * 17) % 61) / 61,
+    weight: ((index * 29) % 67) / 67,
+  }));
   let width = 1;
   let height = 1;
   let mode = 'today';
-  let frameId;
+  let mix = [...SHAPES.today];
+  let frame;
   let visible = true;
-  let burst = 0;
-  const pointer = { x: -1000, y: -1000 };
+  let energy = 0;
+  let shift = 0;
+  let targetShift = 0;
+  let touch = 0;
 
-  function target(point, time) {
-    const { angle, radius, mix, jitter } = point;
-    if (mode === 'schedule') {
-      if (mix < 0.26) {
-        const t = jitter * 8;
-        if (t < 2) return [t - 1, -0.83];
-        if (t < 4) return [1, (t - 3) * .83];
-        if (t < 6) return [5 - t, .83];
-        return [-1, (7 - t) * .83];
-      }
-      const gridX = Math.floor(jitter * 7);
-      const gridY = Math.floor(mix * 6);
-      return [gridX * .27 - .81 + Math.cos(angle) * .052, gridY * .23 - .53 + Math.sin(angle) * .052];
+  function clock(size) {
+    const local = new Date(Date.now() + 19_800_000);
+    const hour = (local.getUTCHours() + local.getUTCMinutes() / 60) * TAU / 12 - Math.PI / 2;
+    const minute = (local.getUTCMinutes() + local.getUTCSeconds() / 60) * TAU / 60 - Math.PI / 2;
+    for (let i = 0; i < 12; i++) {
+      const angle = i * TAU / 12;
+      const extent = i % 3 === 0 ? .68 : .73;
+      stroke(ctx, [[Math.cos(angle) * size * extent, Math.sin(angle) * size * extent],
+        [Math.cos(angle) * size * .82, Math.sin(angle) * size * .82]], size * (i % 3 === 0 ? .042 : .018));
     }
-    if (mode === 'prep') {
-      const side = mix > .5 ? 1 : -1;
-      const pageX = (jitter * 2) % 1;
-      const pageY = (radius * 8) % 1;
-      return [side * (.045 + pageX * .95), pageY * 1.28 - .64 - Math.sin(pageX * Math.PI) * .25];
-    }
-    const drift = time * .00015;
-    if (mix < .58) {
-      const rim = .88 + jitter * .12;
-      const rotation = angle + Math.sin(drift) * .1;
-      return [Math.cos(rotation) * rim, Math.sin(rotation) * rim];
-    }
-    if (mix < .74) return [jitter * .68, -jitter * .32];
-    if (mix < .89) return [-jitter * .18, -jitter * .59];
-    return [Math.cos(angle) * radius * .14, Math.sin(angle) * radius * .14];
+    stroke(ctx, [[0, 0], [Math.cos(hour) * size * .43, Math.sin(hour) * size * .43]], size * .065);
+    stroke(ctx, [[0, 0], [Math.cos(minute) * size * .62, Math.sin(minute) * size * .62]], size * .043);
   }
 
-  function paint(time = 0) {
-    context.clearRect(0, 0, width, height);
-    const size = Math.min(width * .45, height * .43);
-    const centerX = width * .5;
-    const centerY = height * .52;
-    context.fillStyle = '#232c40';
-    for (const point of points) {
-      const [x, y] = target(point, reduced.matches ? 0 : time);
-      const wave = reduced.matches ? 0 : Math.sin(time * .0011 + point.angle) * (1.2 + point.jitter * 2);
-      const targetX = centerX + x * size + wave;
-      const targetY = centerY + y * size + wave;
-      if (reduced.matches) {
-        point.x = targetX;
-        point.y = targetY;
-      } else {
-        const px = point.x - pointer.x;
-        const py = point.y - pointer.y;
-        const distance = Math.hypot(px, py);
-        const repel = distance > 1 && distance < 95 ? 3 * (1 - distance / 95) : 0;
-        point.dx = (point.dx + (targetX - point.x) * .027 + Math.cos(point.angle) * burst + (repel ? px * repel / distance : 0)) * .84;
-        point.dy = (point.dy + (targetY - point.y) * .027 + Math.sin(point.angle) * burst + (repel ? py * repel / distance : 0)) * .84;
-        point.x += point.dx;
-        point.y += point.dy;
-      }
-      const sizePx = point.mix < .12 ? 2.7 : 1.35;
-      context.globalAlpha = .36 + point.jitter * .64;
-      context.fillRect(point.x, point.y, sizePx, sizePx);
+  function calendar(size) {
+    stroke(ctx, [[-.75 * size, -.33 * size], [.75 * size, -.33 * size]], size * .042);
+    for (const x of [-.45, .45]) {
+      stroke(ctx, [[x * size, -.78 * size], [x * size, -.46 * size]], size * .07);
     }
-    context.globalAlpha = 1;
-    burst *= .83;
-    if (visible && !reduced.matches) frameId = requestAnimationFrame(paint);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 6; x++) {
+        ctx.beginPath();
+        ctx.ellipse((x * .245 - .61) * size, (y * .205 - .12) * size, size * .042, size * .035, 0, 0, TAU);
+        ctx.fill();
+      }
+    }
+  }
+
+  function book(size) {
+    ctx.lineWidth = size * .038;
+    ctx.beginPath();
+    ctx.moveTo(0, -.46 * size);
+    ctx.quadraticCurveTo(.04 * size, 0, 0, .49 * size);
+    ctx.stroke();
+    for (let row = 0; row < 4; row++) {
+      const y = (row * .18 - .29) * size;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * .16 * size, y + .055 * size);
+        ctx.quadraticCurveTo(side * .48 * size, y - .06 * size, side * .77 * size, y - .065 * size);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function paint(frameTime) {
+    const time = reduced.matches ? 0 : frameTime * .001;
+    const target = SHAPES[mode];
+    mix = mix.map((value, index) => reduced.matches ? target[index] : value + (target[index] - value) * .076);
+    energy *= .934;
+    shift += (targetShift - shift) * .075;
+    const size = Math.min(width * .36, height * .43);
+    const centerX = width * .51;
+    const centerY = height * .49 + (reduced.matches ? 0 : shift);
+    const near = Math.hypot(pointer.x - centerX, pointer.y - centerY) < size * 1.55;
+    touch += ((near ? 1 : 0) - touch) * .12;
+    const touchedAngle = Math.atan2(pointer.y - centerY, pointer.x - centerX);
+    const ink = mode === 'schedule' ? '#1100ee' : '#ffffff';
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.translate(centerX, centerY);
+    ctx.rotate(reduced.matches ? 0 : Math.sin(time * .67) * .045 + shift * .0014);
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    for (let i = 0; i <= 120; i++) {
+      const angle = i * TAU / 120;
+      const radius = mix[0] + mix[1] * outlineRadius(angle, 1.04, .83, 5) +
+        mix[2] * outlineRadius(angle, 1.18, .69, 4.5);
+      const wobble = Math.sin(angle * 7 + time * 2.1) * .037 + Math.sin(angle * 11 - time * 1.5) * .018;
+      const ripple = Math.max(0, Math.cos(angle - touchedAngle)) ** 8 * touch * .115;
+      const outer = size * (radius + (reduced.matches ? 0 : wobble - ripple + energy * .14 * Math.sin(angle * 4 + time * 2)));
+      const x = Math.cos(angle) * outer;
+      const y = Math.sin(angle) * outer;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.lineCap = 'round';
+    [clock, calendar, book].forEach((draw, index) => {
+      if (mix[index] > .025) {
+        ctx.globalAlpha = mix[index];
+        draw(size);
+      }
+    });
+    ctx.globalCompositeOperation = 'source-over';
+    for (const { angle, band, weight } of droplets) {
+      const phase = angle + Math.sin(time * .32 + band * 6) * .13;
+      const distance = size * (1.15 + band * .66 + energy * (.09 + weight * .33));
+      const x = Math.cos(phase) * distance;
+      const y = Math.sin(phase) * distance * (.86 + weight * .25);
+      const sizePx = Math.max(1, size * (.005 + weight ** 4 * .039) * (1 + energy * .36));
+      ctx.globalAlpha = .25 + weight * .61;
+      ctx.beginPath();
+      ctx.ellipse(x, y, sizePx * 1.12, sizePx, phase, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+    if (visible && !reduced.matches) frame = requestAnimationFrame(paint);
   }
 
   function restart() {
-    cancelAnimationFrame(frameId);
+    cancelAnimationFrame(frame);
     paint(performance.now());
   }
 
-  function fit() {
+  function resize() {
     const bounds = canvas.getBoundingClientRect();
-    width = bounds.width;
-    height = bounds.height;
-    const ratio = Math.min(devicePixelRatio, 2);
+    width = Math.max(1, bounds.width);
+    height = Math.max(1, bounds.height);
+    const ratio = Math.min(window.devicePixelRatio, 2);
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    for (const point of points) {
-      if (point.x === 0 && point.y === 0) {
-        point.x = width * .5 + Math.cos(point.angle) * point.radius * width * .5;
-        point.y = height * .5 + Math.sin(point.angle) * point.radius * height * .5;
-      }
-    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     restart();
   }
 
-  canvas.parentElement.addEventListener('pointermove', (event) => {
+  hero.addEventListener('pointermove', (event) => {
     const box = canvas.getBoundingClientRect();
     pointer.x = event.clientX - box.left;
     pointer.y = event.clientY - box.top;
   });
-  canvas.parentElement.addEventListener('pointerleave', () => { pointer.x = -1000; pointer.y = -1000; });
-  new ResizeObserver(fit).observe(canvas.parentElement);
+  hero.addEventListener('pointerleave', () => { pointer.x = -1000; pointer.y = -1000; });
+  window.addEventListener('scroll', () => { targetShift = Math.min(55, window.scrollY * .12); }, { passive: true });
+  new ResizeObserver(resize).observe(canvas);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     if (visible) restart();
-    else cancelAnimationFrame(frameId);
+    else cancelAnimationFrame(frame);
   }).observe(canvas);
   reduced.addEventListener('change', restart);
-  fit();
+  resize();
   return (next) => {
-    if (next !== mode) {
-      mode = next;
-      burst = 4;
-      if (reduced.matches) restart();
-    }
+    if (next === mode) return;
+    mode = next;
+    energy = 1;
+    if (reduced.matches) restart();
   };
+}
+
+let sweepFrame;
+
+export function sweepScene(canvas, ink) {
+  cancelAnimationFrame(sweepFrame);
+  const ctx = canvas.getContext('2d');
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const ratio = Math.min(window.devicePixelRatio, 1.5);
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const start = performance.now();
+
+  function paint(now) {
+    const progress = Math.min(1, (now - start) / 660);
+    ctx.clearRect(0, 0, width, height);
+    if (progress === 1) return;
+    const travel = progress * progress * (3 - 2 * progress);
+    const center = width * (1.7 - travel * 2.4);
+    const size = width * (.23 + Math.sin(Math.PI * progress) * .39);
+    const curve = width * .14;
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.moveTo(center - size, -15);
+    ctx.bezierCurveTo(center - size - curve, height * .21, center - size + curve, height * .33, center - size - curve * .25, height * .54);
+    ctx.bezierCurveTo(center - size - curve, height * .74, center - size + curve, height * .89, center - size - curve * .5, height + 15);
+    ctx.lineTo(center + size, height + 15);
+    ctx.bezierCurveTo(center + size + curve, height * .72, center + size - curve, height * .57, center + size + curve * .35, height * .38);
+    ctx.bezierCurveTo(center + size + curve, height * .2, center + size - curve, height * .1, center + size + curve * .35, -15);
+    ctx.closePath();
+    ctx.fill();
+    sweepFrame = requestAnimationFrame(paint);
+  }
+  sweepFrame = requestAnimationFrame(paint);
 }
