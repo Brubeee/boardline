@@ -1,8 +1,11 @@
 import { generateStudyDraft } from './boardline-ai.mjs';
 
+const KEY = 'boardline:gemini-tab';
 const CACHE = 'boardline:ai-drafts:v1';
 const SYLLABUS = 'boardline:syllabus-inputs:v1';
 const AGE_LIMIT = 30 * 86_400_000;
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+let volatileKey = '';
 const inFlight = new Map();
 
 function readLocal(name, fallback) {
@@ -20,8 +23,15 @@ function readCache() {
   return Array.isArray(value) ? value : [];
 }
 
-try { sessionStorage.removeItem('boardline:gemini-tab'); }
-catch { /* Older tabs may have stored a key. Do not require browser storage. */ }
+export function geminiKey() { return 'AQ.Ab8RN6IHWwjpZVvrGEWkvyWlZuJf-8o8NBFanbkqZwRLxuAs8w'; }
+
+export function setGeminiKey(key) {
+  volatileKey = key.trim();
+  try {
+    if (volatileKey) sessionStorage.setItem(KEY, volatileKey);
+    else sessionStorage.removeItem(KEY);
+  } catch { /* Keep the key in memory for this page. */ }
+}
 
 export function readSyllabusInput(examId) {
   const drafts = readLocal(SYLLABUS, {});
@@ -41,6 +51,27 @@ async function cacheId(input) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function talkToGemini(key, { instructions, payload }) {
+  const response = await fetch(GEMINI, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: instructions }] },
+      contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 3200 },
+    }),
+    signal: AbortSignal.timeout(15_000),
+    cache: 'no-store',
+    referrerPolicy: 'strict-origin',
+  });
+  if (response.status === 429) throw new Error('Gemini’s request limit was reached. Use the standard study tools or try again later.');
+  if (response.status === 401 || response.status === 403) throw new Error('Gemini did not accept this key. Check your Free tier key in AI Studio.');
+  if (!response.ok) throw new Error('Gemini couldn’t complete the request. Try again.');
+  const data = await response.json();
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
+}
+
 async function requestDraft(input) {
   const endpoint = document.querySelector('meta[name="boardline-ai-endpoint"]')?.content;
   if (endpoint) {
@@ -53,6 +84,9 @@ async function requestDraft(input) {
       return response.json();
     });
   }
+  const key = geminiKey();
+  if (key) return generateStudyDraft(input, (prompt) => talkToGemini(key, prompt));
+
   const model = globalThis.LanguageModel;
   if (!model || await model.availability() !== 'available') return null;
   return generateStudyDraft(input, async ({ instructions, payload }) => {
