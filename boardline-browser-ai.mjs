@@ -1,7 +1,8 @@
 import { generateStudyDraft } from './boardline-ai.mjs';
 
-const KEY = 'boardline:gemini-tab';
-const CACHE = 'boardline:ai-drafts:v1';
+const KEY = 'boardline:gemini-byok-tab';
+try { sessionStorage.removeItem('boardline:gemini-tab'); } catch { /* Storage may be blocked. */ }
+const CACHE = 'boardline:ai-drafts:v2';
 const SYLLABUS = 'boardline:syllabus-inputs:v1';
 const AGE_LIMIT = 30 * 86_400_000;
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
@@ -23,7 +24,10 @@ function readCache() {
   return Array.isArray(value) ? value : [];
 }
 
-export function geminiKey() { return 'AQ.Ab8RN6LtbVx6R6XpkPEdhWR7tt321GB0C_TBOFSYZVvRUb9HuQ'; }
+export function geminiKey() {
+  try { return sessionStorage.getItem(KEY) || volatileKey; }
+  catch { return volatileKey; }
+}
 
 export function setGeminiKey(key) {
   volatileKey = key.trim();
@@ -63,6 +67,7 @@ async function talkToGemini(key, { instructions, payload }) {
     signal: AbortSignal.timeout(15_000),
     cache: 'no-store',
     referrerPolicy: 'strict-origin',
+    redirect: 'error',
   });
   if (response.status === 429) throw new Error('Gemini’s request limit was reached. Use the standard study tools or try again later.');
   if (response.status === 401 || response.status === 403) throw new Error('Gemini did not accept this key. Check your Free tier key in AI Studio.');
@@ -70,6 +75,15 @@ async function talkToGemini(key, { instructions, payload }) {
   const data = await response.json();
   const parts = data.candidates?.[0]?.content?.parts ?? [];
   return JSON.parse(parts.filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
+}
+
+export async function validateGeminiKey(value) {
+  const key = String(value ?? '').trim();
+  if (!/^[A-Za-z0-9_.-]{20,256}$/.test(key)) throw new Error('Enter the full Gemini API key from Google AI Studio.');
+  // Verify the actual model with a synthetic input; do not send the user’s planner data or store a rejected key.
+  await generateStudyDraft({ mode: 'session', subject: 'Math', topic: 'Adding fractions', minutes: 5 },
+    (prompt) => talkToGemini(key, prompt));
+  return key;
 }
 
 async function requestDraft(input) {

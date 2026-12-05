@@ -9,7 +9,7 @@
   <meta name="description" content="Track board exams, prepare by topic, and see what to study today.">
   <title>Boardline</title>
   <link rel="stylesheet" href="./boardline.css">
-  <script type="module" src="./boardline-ui.mjs"></script>
+  <script type="module" src="./boardline-ui.mjs?v=byok-1"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -22,6 +22,7 @@
       <a href="#references" data-view="references">CBSE resources</a>
     </nav>
     <div class="header-actions">
+      <button type="button" class="quiet" id="ai-access-button" data-action="ai-access" title="Connect your own Gemini key for AI study tools">Enable AI</button>
       <button type="button" class="outline head-add" data-action="import">Add subjects <span aria-hidden="true">+</span></button>
     </div>
   </header>

@@ -1,6 +1,6 @@
 const scope = new URL(self.registration.scope);
 const prefix = 'boardline-shell:' + scope.pathname + ':';
-const version = prefix + '2026-12-05.3';
+const version = prefix + '2026-12-05.byok1';
 const assets = [
   './', './index.html', './privacy.html', './boardline.css', './boardline-ui.mjs', './boardline-motion.mjs',
   './boardline.mjs', './boardline-syllabus.mjs', './boardline-browser-ai.mjs', './boardline-ai.mjs',

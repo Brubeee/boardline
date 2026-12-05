@@ -5,7 +5,7 @@ import { CBSE_DOCUMENTS } from './boardline-cbse.mjs';
 import { createCalendarClient } from './boardline-calendar.mjs';
 import { assembleTimetable, buildDefaultSessions, defaultStart, readDayPlan, revisionStatus, saveDayPlan, timeBlocks } from './boardline-day.mjs';
 import { getStudyChoices, plannerView, suggestedChoices } from './boardline-planner-view.mjs';
-import { readSyllabusInput, requestStudyDraft, saveSyllabusInput } from './boardline-browser-ai.mjs';
+import { geminiKey, readSyllabusInput, requestStudyDraft, saveSyllabusInput, setGeminiKey, validateGeminiKey } from './boardline-browser-ai.mjs?v=byok-1';
 import { createMotion, sweepScene } from './boardline-motion.mjs';
 import { syllabusDraft } from './boardline-syllabus.mjs';
 
@@ -405,6 +405,35 @@ async function addDayCalendar() {
   }
 }
 
+function updateAIControl() {
+  const control = $('ai-access-button');
+  if (control) control.textContent = geminiKey() ? 'AI connected' : 'Enable AI';
+}
+
+function aiAccess() {
+  const connected = Boolean(geminiKey());
+  dialog('Optional AI features', `<p>${connected ? 'Gemini is connected for this tab.' : 'Connect your own Gemini key to enable AI-assisted timetables, syllabus drafting and study steps.'}</p>
+    <p class="subtle">The planner works without a key. If you enable Gemini, it receives the study details needed for the draft you request. Your key stays in this tab and is not saved to GitHub.</p>
+    ${field('Your Gemini API key', 'gemini-key', 'password', '', 'required autocomplete="off" spellcheck="false" maxlength="256"')}
+    <p class="subtle"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini key in Google AI Studio ↗</a></p>
+    <p id="ai-connection-status" role="status"></p>
+    ${connected ? button('Disconnect Gemini', 'disconnect-ai', '', 'quiet') : ''}`, async (data) => {
+    const form = $('active-form');
+    $('ai-connection-status').textContent = 'Testing the connection with a sample question…';
+    let key;
+    try { key = await validateGeminiKey(data.get('gemini-key')); }
+    finally { if (form === $('active-form')) $('ai-connection-status').textContent = ''; }
+    if (!$('dialog').open || form !== $('active-form')) return false;
+    setGeminiKey(key);
+    updateAIControl();
+    $('dialog').close();
+    message('Gemini connected for this tab.');
+    return false;
+  }, connected ? 'Test and replace key' : 'Test and connect');
+}
+
+updateAIControl();
+
 function syllabus(exam) {
   dialog('Draft study topics', `<div class="field"><label for="syllabus-text">Paste your syllabus or chapter list</label>
     <textarea id="syllabus-text" data-exam-id="${escape(exam.id)}" name="syllabus" required maxlength="12000" placeholder="Paste one chapter or topic per line">${escape(readSyllabusInput(exam.id))}</textarea></div>`, async (data) => {
@@ -478,6 +507,8 @@ document.addEventListener('click', (event) => {
   const topic = state.topics.find((entry) => entry.id === id);
   const actions = {
     close: () => $('dialog').close(),
+    'ai-access': aiAccess,
+    'disconnect-ai': () => { setGeminiKey(''); updateAIControl(); $('dialog').close(); message('Gemini disconnected from this tab.'); },
     'add-exam': () => examForm(),
     'edit-exam': () => examForm(exam),
     'delete-exam': () => confirmRemove('exam', () => {
